@@ -13,6 +13,11 @@ A quick desktop utility for inspecting generated image prompts, made for quick b
 * **Drag-and-Drop Support:** Drag images straight onto the window (automatically brings the window into focus on drag/drop).
 * **Both Light and Dark modes.**
 
+
+## Screenshot
+<img width="754" height="578" alt="Screenshot 2026-12-23 160004" src="https://github.com/user-attachments/assets/9f9e4ecc-7312-4158-96ee-d194857c0478" />
+
+
 ## Requirements
 
 * Python 3.10+
