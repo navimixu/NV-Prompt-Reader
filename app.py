@@ -114,17 +114,28 @@ def _script_command() -> str:
     script_path = Path(__file__).resolve()
     return f'"{runner}" "{script_path}" "%1"'
 
+ 
 
 def add_context_menu() -> tuple[bool, str]:
     if sys.platform != "win32":
         return False, "Context menu registration is only supported on Windows."
+    ico_path = Path(__file__).resolve().with_name("icon.ico")
+
     cmd = _script_command()
+    icon = str(ico_path) if ico_path.exists() else  str(Path(sys.executable).resolve())
+    
     try:
         for ext in (".png", ".jpg", ".jpeg"):
-            key_path = rf"{BASE_REG}\SystemFileAssociations\{ext}\shell\{CONTEXT_MENU_NAME}\command"
-            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key_path) as key:
-                winreg.SetValue(key, "", winreg.REG_SZ, cmd)
-        return True, "Context menu enabled for PNG, JPG, and JPEG."
+            shell_key_path = rf"{BASE_REG}\SystemFileAssociations\{ext}\shell\{CONTEXT_MENU_NAME}"
+            cmd_key_path = rf"{shell_key_path}\command"
+
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, shell_key_path) as shell_key:
+                winreg.SetValueEx(shell_key, "Icon", 0, winreg.REG_SZ, icon)
+
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, cmd_key_path) as cmd_key:
+                winreg.SetValue(cmd_key, "", winreg.REG_SZ, cmd)
+
+        return True, "Context menu with icon enabled for PNG, JPG, and JPEG."
     except OSError as exc:
         return False, str(exc)
 
@@ -166,7 +177,7 @@ class PromptReaderWindow(QMainWindow):
         self.resize(680, 560)
         self.setMinimumSize(500, 500)
 
-        icon_path = Path(__file__).with_name("icon.png")
+        icon_path = Path(__file__).with_name("icon.ico")
         if icon_path.exists():
             self.setWindowIcon(QIcon(str(icon_path)))
 
