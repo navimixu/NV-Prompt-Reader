@@ -278,7 +278,7 @@ def parse_comfyui_prompt_graph(raw_prompt: str | dict[str, Any]) -> dict[str, st
             if not isinstance(w, list) and not isinstance(h, list):
                 out["Size"] = f"{w}x{h}"
 
-    return out
+    return out 
 
 
 # modded comfy
@@ -389,18 +389,85 @@ def is_node_bypassed(node: dict[str, Any]) -> bool:
     return False
 
 
-def find_ksampler_nodes(nodes_by_id: dict[str, dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
-    """Return active (non-bypassed) nodes of type 'KSampler'."""
+def _node_summary_text(node_id: str, node: dict[str, Any]) -> str:
+    """Build a readable text representation of any node, even if it has no prompt string."""
+    extracted = _extract_node_text(node)
+    if extracted:
+        return extracted
+
+    parts: list[str] = []
+    node_type = str(node.get("class_type") or node.get("type") or "Unknown")
+    parts.append(f"Node ID: {node_id}")
+    parts.append(f"Type: {node_type}")
+
+    if is_node_bypassed(node):
+        parts.append("Status: Bypassed")
+
+    inputs = node.get("inputs")
+    if isinstance(inputs, dict) and inputs:
+        # Show non-link scalar inputs and link summaries
+        scalars: list[str] = []
+        links: list[str] = []
+        for k, v in inputs.items():
+            if isinstance(v, list) and len(v) >= 1:
+                links.append(f"{k} <- [{v[0]}]")
+            elif not isinstance(v, dict):
+                scalars.append(f"{k}={v!r}")
+        if scalars:
+            parts.append("Inputs: " + ", ".join(scalars))
+        if links:
+            parts.append("Links: " + ", ".join(links))
+
+    widgets_named = node.get("widgets_values_named")
+    if isinstance(widgets_named, dict) and widgets_named:
+        w_items = [f"{k}={v!r}" for k, v in widgets_named.items()]
+        parts.append("Named Widgets: " + ", ".join(w_items))
+    else:
+        widgets = node.get("widgets_values")
+        if isinstance(widgets, list) and widgets:
+            parts.append("Widgets: " + ", ".join(repr(w) for w in widgets))
+
+    return "\n".join(parts)
+
+
+def _format_all_node_label(node_id: str, node: dict[str, Any], detail_text: str) -> str:
+    node_type = str(node.get("class_type") or node.get("type") or "Unknown")
+    meta = node.get("_meta")
+    title = meta.get("title", "") if isinstance(meta, dict) else ""
+    if not title and isinstance(node.get("_raw"), dict):
+        title = str(node["_raw"].get("title") or "")
+
+    header = f"{node_type} ({title})" if title and title != node_type else node_type
+    bypass_tag = " [BYPASSED]" if is_node_bypassed(node) else ""
+    preview = " ".join(detail_text.split())
+    if len(preview) > 65:
+        preview = preview[:62].rstrip() + "..."
+    return f"{header}{bypass_tag} — {preview}"
+
+
+def find_ksampler_nodes(
+    nodes_by_id: dict[str, dict[str, Any]],
+) -> tuple[list[tuple[str, dict[str, Any]]], list[tuple[str, str, str]]]:
+ 
     KSampler_Nodes: list[tuple[str, dict[str, Any]]] = []
+    fallback_all_nodes: list[tuple[str, str, str]] = []
+
     for node_id, node in nodes_by_id.items():
+        if not isinstance(node, dict):
+            continue
+
         node_type = node.get("class_type") or node.get("type") or ""
         if node_type == "KSampler" and not is_node_bypassed(node):
             KSampler_Nodes.append((node_id, node))
-    return KSampler_Nodes
 
+        detail_text = _node_summary_text(node_id, node)
+        label = _format_all_node_label(node_id, node, detail_text)
+        fallback_all_nodes.append((node_id, label, detail_text))
+
+    return KSampler_Nodes, fallback_all_nodes
 
 def _extract_node_text(node: dict[str, Any]) -> str | None:
-    """Pull literal prompt/text string from a node if present."""
+ 
     inputs = node.get("inputs")
     if isinstance(inputs, dict): 
         for key in TEXT_KEYS:
@@ -485,18 +552,19 @@ def follow_node_trail(
 def extract_prompts_from_ksamplers(
     raw_metadata: str | dict[str, Any],
     max_depth: int = 7,
-) -> dict[str, str]:
+) -> tuple[dict[str, str], list[tuple]]:
     """
     1. Find active 'KSampler' nodes (ignoring bypassed ones).
     2. For each candidate, follow 'positive' up to `max_depth`.
     3. If found, save positive and follow 'negative' up to `max_depth`.
     4. If nothing found on positive, move to the next KSampler candidate.
     """
-    nodes_by_id, _ = _normalize_graph(raw_metadata) 
+    nodes_by_id, _ = _normalize_graph(raw_metadata)
+    fallback_candidates = []
     if not nodes_by_id:
-        return {}
+        return {}, fallback_candidates
 
-    KSampler_Nodes = find_ksampler_nodes(nodes_by_id)
+    KSampler_Nodes, fallback_candidates = find_ksampler_nodes(nodes_by_id)
 
     for sampler_id, sampler_node in KSampler_Nodes:
         inputs = sampler_node.get("inputs")
@@ -532,6 +600,6 @@ def extract_prompts_from_ksamplers(
 
 
 
-        return result
+        return result,fallback_candidates
 
-    return {}
+    return {},fallback_candidates

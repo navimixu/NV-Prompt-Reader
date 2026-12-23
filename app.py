@@ -304,9 +304,9 @@ class PromptReaderWindow(QMainWindow):
             "Negative Prompt", min_height=75, accent_color="#c21734"
         )
         self.param_box, param_header = self._make_section(
-            "Parameters / Metadata", min_height=140, accent_color=None
-        )
-
+            "Parameters / Metadata", min_height=140, accent_color=None, has_drop=True
+        ) 
+        
         right_layout.addLayout(pos_header)
         right_layout.addWidget(self.pos_box, stretch=3)
         right_layout.addLayout(neg_header)
@@ -319,8 +319,44 @@ class PromptReaderWindow(QMainWindow):
         self.setStatusBar(QStatusBar(self))
         self.statusBar().setStyleSheet("font-size: 8pt;")
 
+    def _apply_fallback_text(self, text:str):
+        self.param_box.setPlainText(text) 
+
+    def _populate_fallback_nodes(self, candidates: list[tuple[str, str, str]]= [], summery:str="")->bool:
+        """
+        candidates: list of (node_id, label, full_text)
+        """
+        if not isinstance(candidates,list) :
+            candidates = [] 
+        
+        if summery:
+            candidates = [("","Auto Summery",summery)]+candidates
+        
+        self.cmb_fallback_nodes.blockSignals(True)
+        self.cmb_fallback_nodes.clear()
+        for node_id, label, full_text in candidates:
+            self.cmb_fallback_nodes.addItem(f"{label}", userData=full_text)
+        self.cmb_fallback_nodes.blockSignals(False)
+
+        has_items = self.cmb_fallback_nodes.count() > 0 
+        self.cmb_fallback_nodes.setVisible(has_items)
+
+        if has_items:
+            self.cmb_fallback_nodes.setCurrentIndex(0)
+            self._apply_fallback_text(self.cmb_fallback_nodes.itemData(0))
+            return True
+        return False 
+ 
+
+
+    def _on_fallback_node_selected(self, index: int):
+        if index >= 0:
+            text = self.cmb_fallback_nodes.itemData(index)
+            if isinstance(text, str):
+                self._apply_fallback_text(text)
+
     def _make_section(
-        self, title: str, min_height: int, accent_color: str | None
+        self, title: str, min_height: int, accent_color: str | None, has_drop:bool=False,
     ) -> tuple[QTextEdit, QHBoxLayout]:
         header = QHBoxLayout()
         lbl = QLabel(title)
@@ -333,6 +369,12 @@ class PromptReaderWindow(QMainWindow):
         btn_copy.setFixedSize(30,30)
         btn_copy.setFixedWidth(36)
 
+        if has_drop:
+            self.cmb_fallback_nodes = QComboBox()
+            self.cmb_fallback_nodes.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            self.cmb_fallback_nodes.setMinimumWidth(200)
+            self.cmb_fallback_nodes.currentIndexChanged.connect(self._on_fallback_node_selected)
+
         editor = QTextEdit()
         editor.setReadOnly(True)
         editor.setMinimumHeight(min_height)
@@ -340,8 +382,9 @@ class PromptReaderWindow(QMainWindow):
 
 
         header.addWidget(btn_copy)
-        header.addWidget(lbl)
-        header.addStretch()
+        header.addWidget(lbl) 
+        if has_drop:
+            header.addWidget(self.cmb_fallback_nodes)
         return editor, header
 
     def _bind_shortcuts(self) -> None:
@@ -489,28 +532,39 @@ class PromptReaderWindow(QMainWindow):
 
     def _load_metadata(self, path: Path) -> None:
         raw_meta = read_metadata(path)
+        fallback_raw = {}
 
         if isinstance(raw_meta, dict):
             if raw_meta.get("tool","jade").lower()=="comfyui":
-                props = extract_prompts_from_ksamplers(raw_meta)
+                props,fallback_raw = extract_prompts_from_ksamplers(raw_meta)
             else:
                 props = parse_jade_dict(raw_meta)
-            fallback_raw = json.dumps(raw_meta, indent=2)
+            
+            if not fallback_raw:
+                fallback_raw = json.dumps(raw_meta, indent=2)
+
         else:
             props = parse_prompt_text(raw_meta)
-            fallback_raw = raw_meta
+            fallback_raw = props
+
 
         if props:
             pos = props.get("Positive prompt", "")
             neg = props.get("Negative prompt", "")
-            others = format_other_props(props, {"Positive prompt", "Negative prompt"})
+            others_props = format_other_props(props, {"Positive prompt", "Negative prompt"})
+            populated= self._populate_fallback_nodes(fallback_raw, summery=others_props)
             self.pos_box.setPlainText(pos)
-            self.neg_box.setPlainText(neg)
-            self.param_box.setPlainText(others or fallback_raw)
+            self.neg_box.setPlainText(neg) 
+            if not populated:
+                self.param_box.setPlainText(others_props or str(fallback_raw)) 
         else:
+            populated= self._populate_fallback_nodes(fallback_raw)
             self.pos_box.setPlainText("")
             self.neg_box.setPlainText("")
-            self.param_box.setPlainText(fallback_raw)
+            if not populated:
+                self.param_box.setPlainText(str(fallback_raw))
+
+
 
         self.statusBar().showMessage(str(path))
 
